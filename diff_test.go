@@ -5,6 +5,7 @@
 package diff_test
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -618,6 +619,29 @@ func TestDiff(t *testing.T) {
 			diff.Changelog{},
 			nil,
 		},
+		{
+			"zero-time-vs-nil",
+			tstruct{Time: time.Time{}},
+			tstruct{Time: currentTime},
+			diff.Changelog{
+				diff.Change{Type: diff.UPDATE, Path: []string{"time"}, From: time.Time{}, To: currentTime},
+			},
+			nil,
+		},
+		{
+			"empty-struct",
+			struct{}{},
+			struct{}{},
+			diff.Changelog{},
+			nil,
+		},
+		{
+			"unsupported-type-chan",
+			struct{ C chan int }{make(chan int)},
+			struct{ C chan int }{make(chan int)},
+			diff.Changelog{},
+			errors.New("unsupported type: chan"),
+		},
 	}
 
 	for _, tc := range cases {
@@ -1153,4 +1177,51 @@ func copyAppend(src []string, elems ...string) []string {
 		dst[i] = elems[i-len(src)]
 	}
 	return dst
+}
+
+func TestComplexDataStructures(t *testing.T) {
+	type a struct {
+		B map[string][]int `diff:"b"`
+	}
+	type c struct {
+		A []a `diff:"a"`
+	}
+
+	x := c{A: []a{{B: map[string][]int{"foo": {1, 2, 3}}}}}
+	y := c{A: []a{{B: map[string][]int{"foo": {1, 2, 4}}}}}
+
+	cl, err := diff.Diff(x, y)
+	assert.NoError(t, err)
+	assert.Len(t, cl, 1)
+	assert.Equal(t, diff.UPDATE, cl[0].Type)
+	assert.Equal(t, []string{"a", "0", "b", "foo", "2"}, cl[0].Path)
+}
+
+func TestPointerAndInterfaceEdgeCases(t *testing.T) {
+	type complex struct {
+		V int `diff:"v"`
+	}
+	type s struct {
+		P *complex    `diff:"p"`
+		I interface{} `diff:"i"`
+	}
+
+	// nil pointer to struct
+	x := s{}
+	y := s{P: &complex{V: 1}}
+
+	cl, err := diff.Diff(x, y)
+	assert.NoError(t, err)
+	assert.Len(t, cl, 1)
+	assert.Equal(t, diff.CREATE, cl[0].Type)
+	assert.Equal(t, []string{"p", "v"}, cl[0].Path)
+
+	// interface type change
+	z := s{I: 1}
+	w := s{I: "a"}
+	cl, err = diff.Diff(z, w)
+	assert.NoError(t, err)
+	assert.Len(t, cl, 1)
+	assert.Equal(t, diff.UPDATE, cl[0].Type)
+	assert.Equal(t, []string{"i"}, cl[0].Path)
 }

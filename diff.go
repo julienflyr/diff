@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/vmihailenco/msgpack/v5"
 )
@@ -86,6 +87,8 @@ type Differ struct {
 	FlattenEmbeddedStructs bool
 	ConvertCompatibleTypes bool
 	Filter                 FilterFunc
+	visitedPointers        map[uintptr]struct{}
+	mutex                  sync.Mutex
 }
 
 // Changelog stores a list of changed items
@@ -215,8 +218,11 @@ func (d *Differ) getDiffType(a, b reflect.Value) (DiffType, DiffFunc) {
 
 // Diff returns a changelog of all mutated values from both
 func (d *Differ) Diff(a, b interface{}) (Changelog, error) {
+	d.mutex.Lock()
+	defer d.mutex.Unlock()
 	// reset the state of the diff
 	d.cl = Changelog{}
+	d.visitedPointers = make(map[uintptr]struct{})
 
 	return d.cl, d.diff([]string{}, reflect.ValueOf(a), reflect.ValueOf(b), nil)
 }
@@ -232,7 +238,7 @@ func (d *Differ) diff(path []string, a, b reflect.Value, parent interface{}) err
 
 	// check if types match or are
 	if invalid(a, b) {
-		if d.AllowTypeMismatch {
+		if d.AllowTypeMismatch || a.Kind() == reflect.Interface || b.Kind() == reflect.Interface {
 			d.cl.Add(UPDATE, path, a.Interface(), b.Interface())
 			return nil
 		}
