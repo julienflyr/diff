@@ -348,4 +348,55 @@ func TestPatch(t *testing.T) {
 		patchLog = d.Patch(changelog, &t1)
 		assert.False(t, patchLog.HasErrors())
 	})
+
+	t.Run("mismatched-types", func(t *testing.T) {
+		type t1 struct {
+			Foo string `diff:"foo"`
+		}
+		type t2 struct {
+			Foo int `diff:"foo"`
+		}
+
+		a := t1{Foo: "a"}
+		b := t1{Foo: "b"}
+
+		changelog, err := diff.Diff(a, b)
+		assert.NoError(t, err)
+
+		c := t2{Foo: 1}
+
+		d, err := diff.NewDiffer()
+		assert.NoError(t, err)
+
+		patchLog := d.Patch(changelog, &c)
+		assert.True(t, patchLog.HasErrors())
+	})
+
+	t.Run("zero-time-vs-nil", func(t *testing.T) {
+		a := &tstruct{Time: time.Time{}}
+		b := &tstruct{Time: currentTime}
+		cl := diff.Changelog{
+			diff.Change{Type: diff.UPDATE, Path: []string{"time"}, From: time.Time{}, To: currentTime},
+		}
+
+		d, err := diff.NewDiffer()
+		assert.NoError(t, err)
+
+		pl := d.Patch(cl, a)
+		assert.False(t, pl.HasErrors())
+		assert.Equal(t, b, a)
+	})
+
+	t.Run("empty-struct", func(t *testing.T) {
+		a := &struct{}{}
+		b := &struct{}{}
+		cl := diff.Changelog{}
+
+		d, err := diff.NewDiffer()
+		assert.NoError(t, err)
+
+		pl := d.Patch(cl, a)
+		assert.False(t, pl.HasErrors())
+		assert.Equal(t, b, a)
+	})
 }
